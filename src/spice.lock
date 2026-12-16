@@ -9,6 +9,13 @@ checksum = "sha256-tree:631236b815b0758c41c8a1630187cb8ef32c00bb1695d92215a19bbb
 dependencies = []
 
 [[package]]
+name = "gzip"
+source = "registry"
+version = "0.1.0"
+checksum = "sha256-tree:9f2bf66d85be3fc79b01e8e50525e6cd2f793971391b2befc4b583035c6bee36"
+dependencies = []
+
+[[package]]
 name = "manifest"
 source = "registry"
 version = "0.1.1"
@@ -21,3 +28,17 @@ source = "registry"
 version = "0.1.0"
 checksum = "sha256-tree:5cace8dcc0add376deb4fa8c8c53b6e81c59d3cc07e11b1ee856d40740db8ccd"
 dependencies = []
+
+[[package]]
+name = "tar"
+source = "registry"
+version = "0.1.0"
+checksum = "sha256-tree:4d678d2c17cd304acd9be448acf594c907f50b6030657e69765d5667318c2b12"
+dependencies = []
+
+[[package]]
+name = "targz"
+source = "registry"
+version = "0.1.0"
+checksum = "sha256-tree:3b8ffaab53092780f8ff73780ed972e18029c723b9b280193e8eee0d483c92d5"
+dependencies = ["gzip", "tar"]

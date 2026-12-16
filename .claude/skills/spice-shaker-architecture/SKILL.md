@@ -8,7 +8,7 @@ description: Orientation map of Spice Shaker, the Spice package manager — the 
 Spice Shaker is written in Spice and is itself a Spice package: its manifest is `src/spice.toml`, its lock file
 `src/spice.lock`, and its dependencies (the [github](https://github.com/spicelang/packages/tree/main/packages/github),
 [manifest](https://github.com/spicelang/packages/tree/main/packages/manifest) and
-[semver](https://github.com/spicelang/packages/tree/main/packages/semver) packages) are installed to
+[semver](https://github.com/spicelang/packages/tree/main/packages/semver) and [targz](https://github.com/spicelang/packages/tree/main/packages/targz) packages) are installed to
 `src/spice_packages/` (imports cannot leave the directory of the importing file, so the packages live below `src/`).
 
 **`media/manifest-spec.md` is the specification** of `spice.lock`, checksums, resolution and the commands. The format of
@@ -24,7 +24,7 @@ Behavior changes go into the spec in the same PR.
 | `commands.spice` | One `run*` function per command (`runInit`, `runInstall`, `runSync`, `runUpdate`, `runUninstall`, `runList`, `runSearch`, `runInfo`), each returns the exit code |
 | `installer.spice` | `Installer`: breadth-first resolution over manifests, compiler version check (`spice` constraint), pruning of unreachable packages, symlinks for path dependencies |
 | `registry.spice` | `Registry` client for the Spice Rack JSON API (`SPICE_RACK_URL` overrides the default) and GitHub commit resolution through the `github` package (`import "spice_packages/github/github" as gh`) |
-| `archive.spice` | Download, list and unpack `.tar.gz` archives with `tar` (also a subdirectory for monorepo packages), `sha256-tree:` checksums |
+| `archive.spice` | Download and unpack `.tar.gz` archives with the `targz` package (also a subdirectory for monorepo packages), list the files, `sha256-tree:` checksums |
 | `lockfile.spice` | `Lockfile` / `LockEntry`: parse, serialize (`TomlSerializer`), load/save `spice.lock` |
 | `util.spice` | The package dir rule (`isValidPackageDir`), string helpers, file system operations through external programs |
 | `manifest` package | `Manifest` / `Dependency` model, validation, comment-preserving editing (`manifest.spice`), `loadManifest` / `saveManifest` (`manifest-file.spice`), the name rules (`isValidPackageName`, `isValidRegistryName`, GitHub names, refs) |
@@ -45,9 +45,9 @@ commit via the GitHub API, archive from `codeload.github.com`; path packages: sy
 ## Safety rules in the code
 
 - Everything that ends up in a path or a command line passes a validator from `util.spice` or the `manifest` package first.
-- External programs (`tar`, platform tools for removing directories and creating links) get their arguments directly,
+- External programs (platform tools for removing directories and creating links) get their arguments directly,
   never through a shell.
-- Archive entries with `..` or absolute paths are skipped; archives are limited to 256 MiB (`MAX_ARCHIVE_SIZE`).
+- The `targz` package fails an archive with `..` or absolute paths before it writes anything and skips links; archives are limited to 256 MiB (`MAX_ARCHIVE_SIZE`), unpacked to 512 MiB (`MAX_UNPACKED_SIZE`).
 
 ## Cross-repo contracts
 

@@ -6,7 +6,6 @@ import "std/io/file";
 import "std/net/http" as http;
 import "std/net/http-client";
 import "std/os/cmd";
-import "std/os/env";
 import "std/os/filesystem";
 import "std/os/os";
 import "std/os/process";
@@ -16,6 +15,7 @@ import "std/type/type-conversion";
 // Own imports
 import "./util";
 import "./registry";
+import "spice_packages/targz/targz";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Downloading package archives, unpacking them and computing their content checksum
@@ -23,6 +23,7 @@ import "./registry";
 
 public const string CHECKSUM_PREFIX = "sha256-tree:";
 const unsigned long MAX_ARCHIVE_SIZE = 268435456l; // 256 MiB
+const unsigned long MAX_UNPACKED_SIZE = 536870912l; // 512 MiB
 
 /**
  * Download a URL to a file. Redirects are followed.
@@ -58,99 +59,73 @@ public f<String> tempArchivePath(const String& name) {
 }
 
 /**
- * The tar program. On Windows, this is the bsdtar of the system (%SystemRoot%\System32\tar.exe) if it exists: the GNU tar of
- * Git or MSYS2, that may come first on the PATH, reads an archive path with a drive letter ('C:\...') as a remote host and
- * fails with "Cannot connect to C: resolve failed".
+ * Unpack a .tar.gz archive into `target`, dropping the single top-level folder that GitHub archives have. With a `subdir`,
+ * only that directory of the archive is kept, as the root of `target`. The archive is unpacked by the targz package, that
+ * refuses absolute paths and '..' before it writes anything and skips links; it is unpacked beside `target` first, so a failed
+ * unpacking leaves nothing behind.
  */
-public f<String> tarProgram() {
-    if isWindows() {
-        Result<string> systemRoot = getEnv("SystemRoot");
-        if systemRoot.isOk() {
-            const String systemTar = String(systemRoot.unwrap()) + "\\System32\\tar.exe";
-            if fileExists(systemTar.getRaw()) { return systemTar; }
-        }
-    }
-    return String("tar");
-}
-
-/**
- * Unpack a .tar.gz archive into an empty directory, dropping the single top-level folder that GitHub archives have.
- * With a `subdir`, only that directory of the archive is unpacked, as the root of `target`. `topLevel` is the name of the
- * top-level folder, as `listArchiveFiles` reports it.
- */
-public f<bool> unpackArchive(const String& archive, const String& target, const String& subdir, const String& topLevel, String& error) {
+public f<bool> unpackArchive(const String& archive, const String& target, const String& subdir, String& error) {
+    const String staging = target + ".unpack";
+    removeTree(staging);
     removeTree(target);
-    if mkDirs(target.getRaw(), MODE_ALL_RWX) != 0 {
-        error = String("Could not create ") + target;
+    String reason;
+    if !targzExtract(archive.getRaw(), staging.getRaw(), reason, MAX_UNPACKED_SIZE) {
+        removeTree(staging);
+        error = String("Could not unpack ") + archive + " (" + reason + ")";
         return false;
     }
-    int stripComponents = 1;
-    for unsigned long i = 0l; i < subdir.getLength(); i++ {
-        if i == 0l || subdir[i] == '/' { stripComponents++; }
+
+    // GitHub archives have exactly one top-level directory, named after the repository and the commit
+    Result<Vector<String>> listed = listDir(staging.getRaw());
+    String topLevel;
+    unsigned long directories = 0l;
+    if listed.isOk() {
+        const Vector<String> names = listed.unwrap();
+        for unsigned long i = 0l; i < names.getSize(); i++ {
+            const String path = staging + "/" + names.get(i);
+            if dirExists(path.getRaw()) {
+                topLevel = names.get(i);
+                directories++;
+            }
+        }
     }
-    Vector<String> args;
-    args.pushBack(String("-xzf"));
-    args.pushBack(archive);
-    args.pushBack(String("-C"));
-    args.pushBack(target);
-    args.pushBack(String("--strip-components=") + toString(stripComponents));
-    if !subdir.isEmpty() { args.pushBack(topLevel + "/" + subdir); }
-    const String tar = tarProgram();
-    if !runTool(tar.getRaw(), args) {
-        removeTree(target);
-        error = String("Could not unpack ") + archive + ". Is 'tar' installed?";
+    if directories != 1l {
+        removeTree(staging);
+        error = String("The archive ") + archive + " does not have a single top-level folder";
         return false;
     }
-    return true;
+    const String root = subdir.isEmpty() ? staging + "/" + topLevel : staging + "/" + topLevel + "/" + subdir;
+    if !dirExists(root.getRaw()) {
+        removeTree(staging);
+        error = String("The archive has no directory ") + subdir;
+        return false;
+    }
+
+    const long slash = target.rfind("/");
+    if slash > 0l && mkDirs(target.getSubstring(0l, slash).getRaw(), MODE_ALL_RWX) != 0 {
+        removeTree(staging);
+        error = String("Could not create the directory of ") + target;
+        return false;
+    }
+    const bool moved = renameDir(root.getRaw(), target.getRaw()) == 0;
+    removeTree(staging);
+    if !moved { error = String("Could not move the package to ") + target; }
+    return moved;
 }
 
 /**
- * Paths of the regular files in an archive, relative to its top-level folder (or to `subdir` in it, leaving out everything
- * else) and sorted byte-wise. Directories, links and paths with '..' are left out. `topLevel` is set to the name of the
- * top-level folder.
+ * Paths of the regular files below `root`, relative to it and sorted byte-wise. Directories are left out.
  */
-public f<bool> listArchiveFiles(const String& archive, const String& subdir, Vector<String>& files, String& topLevel, String& error) {
-    // The plain listing has the names, the verbose listing the entry types (first character of the mode), line by line
-    Vector<String> args;
-    args.pushBack(String("-tzf"));
-    args.pushBack(archive);
-    const String tar = tarProgram();
-    Result<ProcessResult> names = runProcessCaptured(tar, args);
-    args[0l] = String("-tvzf");
-    Result<ProcessResult> details = runProcessCaptured(tar, args);
-    if names.isErr() || details.isErr() {
-        const Error& runError = names.isErr() ? names.getErr() : details.getErr();
-        error = String("Could not run '") + tar + "' (" + runError.getMessage() + ")";
+public f<bool> listPackageFiles(const String& root, Vector<String>& files, String& error) {
+    Result<Vector<String>> listed = listDirRecursive(root.getRaw());
+    if listed.isErr() {
+        error = String("Could not list the files of ") + root;
         return false;
     }
-    const ProcessResult& nameResult = names.unwrap();
-    const ProcessResult& detailResult = details.unwrap();
-    const Vector<String> nameLines = splitLines(nameResult.output);
-    const Vector<String> detailLines = splitLines(detailResult.output);
-    if nameResult.exitCode != 0 || detailResult.exitCode != 0 || nameLines.getSize() != detailLines.getSize() {
-        error = String("Could not list the files of ") + archive;
-        return false;
-    }
-    const String subdirPrefix = subdir.isEmpty() ? String("") : subdir + "/";
-    for unsigned long i = 0l; i < nameLines.getSize(); i++ {
-        const String& detail = detailLines.get(i);
-        if detail.isEmpty() || detail[0l] != '-' { continue; }
-        const String& name = nameLines.get(i);
-        const long slash = name.find('/');
-        if slash < 0l { continue; }
-        if topLevel.isEmpty() { topLevel = name.getSubstring(0l, slash); }
-        String relative = name.getSubstring(cast<unsigned long>(slash) + 1l);
-        if !subdirPrefix.isEmpty() {
-            if !relative.startsWith(subdirPrefix.getRaw()) { continue; }
-            relative = relative.getSubstring(subdirPrefix.getLength());
-        }
-        if relative.isEmpty() || relative.startsWith("/") || relative.endsWith("/") { continue; }
-        bool safe = true;
-        const Vector<String> parts = split(relative, '/');
-        for unsigned long k = 0l; k < parts.getSize(); k++ {
-            if parts.get(k) == ".." { safe = false; }
-        }
-        if safe { files.pushBack(relative); }
+    const Vector<String> names = listed.unwrap();
+    for unsigned long i = 0l; i < names.getSize(); i++ {
+        const String full = root + "/" + names.get(i);
+        if !dirExists(full.getRaw()) { files.pushBack(names.get(i)); }
     }
     sortStrings(files);
     return true;
@@ -183,15 +158,10 @@ public f<bool> fetchPackage(const String& url, const String& name, const String&
                             const String& expectedChecksum, String& checksum, String& error) {
     const String archive = tempArchivePath(name);
     bool ok = downloadFile(url, archive, error);
-    Vector<String> files;
-    String topLevel;
-    ok = ok && listArchiveFiles(archive, subdir, files, topLevel, error);
-    if ok && !subdir.isEmpty() && files.isEmpty() {
-        error = String("The archive of ") + name + " has no directory " + subdir;
-        ok = false;
-    }
-    ok = ok && unpackArchive(archive, target, subdir, topLevel, error);
+    ok = ok && unpackArchive(archive, target, subdir, error);
     removeFile(archive);
+    Vector<String> files;
+    ok = ok && listPackageFiles(target, files, error);
     ok = ok && treeChecksum(target, files, checksum, error);
     if ok && !expectedChecksum.isEmpty() && checksum != expectedChecksum {
         error = String("The checksum of ") + name + " does not match " + "the lock file. The package changed since it was " +
@@ -204,34 +174,27 @@ public f<bool> fetchPackage(const String& url, const String& name, const String&
 
 #[test]
 f<bool> testTreeChecksum() {
-    // Build a tiny archive with tar and check the listing and checksum against values computed by hand
+    // Pack a tiny package with targz and check the listing and checksum against values computed by hand
     const String base = String(getTempDir()) + "/spice-shaker-test-" + toString(getPID());
     removeTree(base);
-    const String srcDir = base + "/pkg-1.0/src";
+    const String srcDir = base + "/in/pkg-1.0/src";
     assert mkDirs(srcDir.getRaw(), MODE_ALL_RWX) == 0;
-    assert writeBinaryFile(base + "/pkg-1.0/src/main.spice", String("f<int> main() {}\n"));
-    assert writeBinaryFile(base + "/pkg-1.0/README.md", String("# pkg\r\n"));
-    Vector<String> args;
-    args.pushBack(String("-czf"));
-    args.pushBack(base + "/pkg.tar.gz");
-    args.pushBack(String("-C"));
-    args.pushBack(base);
-    args.pushBack(String("pkg-1.0"));
-    const String tar = tarProgram();
-    assert runTool(tar.getRaw(), args);
+    assert writeBinaryFile(base + "/in/pkg-1.0/src/main.spice", String("f<int> main() {}\n"));
+    assert writeBinaryFile(base + "/in/pkg-1.0/README.md", String("# pkg\r\n"));
+    String error;
+    assert targzPack((base + "/in").getRaw(), (base + "/pkg.tar.gz").getRaw(), error);
 
     Vector<String> files;
-    String topLevel;
-    String error;
-    assert listArchiveFiles(base + "/pkg.tar.gz", String(""), files, topLevel, error);
-    assert topLevel == "pkg-1.0";
+    assert unpackArchive(base + "/pkg.tar.gz", base + "/out", String(""), error);
+    assert listPackageFiles(base + "/out", files, error);
     assert files.getSize() == 2l;
     assert files.get(0l) == "README.md" && files.get(1l) == "src/main.spice";
-    assert unpackArchive(base + "/pkg.tar.gz", base + "/out", String(""), topLevel, error);
     String checksum;
     assert treeChecksum(base + "/out", files, checksum, error);
     const String expectedList = sha256(String("# pkg\r\n")) + "  README.md\n" + sha256(String("f<int> main() {}\n")) + "  src/main.spice\n";
     assert checksum == String(CHECKSUM_PREFIX) + sha256(expectedList);
+    const String leftover = base + "/out.unpack";
+    assert !dirExists(leftover.getRaw());
     removeTree(base);
     return true;
 }
@@ -241,36 +204,24 @@ f<bool> testPackageInSubdirectory() {
     // A repository with two packages: only the requested directory is unpacked, as the package root
     const String base = String(getTempDir()) + "/spice-shaker-test-subdir-" + toString(getPID());
     removeTree(base);
-    const String gitDir = base + "/repo-abc/packages/github/src";
-    const String yamlDir = base + "/repo-abc/packages/yaml";
+    const String gitDir = base + "/in/repo-abc/packages/github/src";
+    const String yamlDir = base + "/in/repo-abc/packages/yaml";
     assert mkDirs(gitDir.getRaw(), MODE_ALL_RWX) == 0;
     assert mkDirs(yamlDir.getRaw(), MODE_ALL_RWX) == 0;
-    assert writeBinaryFile(base + "/repo-abc/README.md", String("# all packages\n"));
-    assert writeBinaryFile(base + "/repo-abc/packages/github/spice.toml", String("[package]\nname = \"github\"\n"));
-    assert writeBinaryFile(base + "/repo-abc/packages/github/src/client.spice", String("// client\n"));
-    assert writeBinaryFile(base + "/repo-abc/packages/yaml/spice.toml", String("[package]\nname = \"yaml\"\n"));
-    Vector<String> args;
-    args.pushBack(String("-czf"));
-    args.pushBack(base + "/repo.tar.gz");
-    args.pushBack(String("-C"));
-    args.pushBack(base);
-    args.pushBack(String("repo-abc"));
-    const String tar = tarProgram();
-    assert runTool(tar.getRaw(), args);
-
-    Vector<String> files;
-    String topLevel;
+    assert writeBinaryFile(base + "/in/repo-abc/README.md", String("# all packages\n"));
+    assert writeBinaryFile(base + "/in/repo-abc/packages/github/spice.toml", String("[package]\nname = \"github\"\n"));
+    assert writeBinaryFile(base + "/in/repo-abc/packages/github/src/client.spice", String("// client\n"));
+    assert writeBinaryFile(base + "/in/repo-abc/packages/yaml/spice.toml", String("[package]\nname = \"yaml\"\n"));
     String error;
-    assert listArchiveFiles(base + "/repo.tar.gz", String("packages/github"), files, topLevel, error);
-    assert topLevel == "repo-abc";
+    assert targzPack((base + "/in").getRaw(), (base + "/repo.tar.gz").getRaw(), error);
+
+    assert unpackArchive(base + "/repo.tar.gz", base + "/out", String("packages/github"), error);
+    Vector<String> files;
+    assert listPackageFiles(base + "/out", files, error);
     assert files.getSize() == 2l;
     assert files.get(0l) == "spice.toml" && files.get(1l) == "src/client.spice";
-    assert unpackArchive(base + "/repo.tar.gz", base + "/out", String("packages/github"), topLevel, error);
-    const String manifestPath = base + "/out/spice.toml";
-    const String sourcePath = base + "/out/src/client.spice";
     const String readmePath = base + "/out/README.md";
     const String packagesPath = base + "/out/packages";
-    assert fileExists(manifestPath.getRaw()) && fileExists(sourcePath.getRaw());
     assert !fileExists(readmePath.getRaw()) && !dirExists(packagesPath.getRaw());
     String checksum;
     assert treeChecksum(base + "/out", files, checksum, error);
@@ -278,9 +229,10 @@ f<bool> testPackageInSubdirectory() {
                                 "  src/client.spice\n";
     assert checksum == String(CHECKSUM_PREFIX) + sha256(expectedList);
 
-    Vector<String> none;
-    assert listArchiveFiles(base + "/repo.tar.gz", String("packages/gith"), none, topLevel, error);
-    assert none.isEmpty();
+    // A directory the archive does not have
+    assert !unpackArchive(base + "/repo.tar.gz", base + "/missing", String("packages/gith"), error);
+    const String missing = base + "/missing";
+    assert !dirExists(missing.getRaw());
     removeTree(base);
     return true;
 }

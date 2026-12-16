@@ -18,7 +18,7 @@ If you like Spice Shaker, please consider a GitHub star! ⭐
 
 ## Usage
 Spice Shaker talks to the [Spice Rack](https://github.com/spicelang/spice-rack) package registry (`https://rack.spicelang.com`; override with the
-`SPICE_RACK_URL` environment variable) and to GitHub (set `GITHUB_TOKEN` or `GH_TOKEN` to raise the API rate limit). It needs `tar` on the path.
+`SPICE_RACK_URL` environment variable) and to GitHub (set `GITHUB_TOKEN` or `GH_TOKEN` to raise the API rate limit).
 
 ```bash
 spice-shaker init                          # create spice.toml and ignore spice_packages/ in .gitignore
