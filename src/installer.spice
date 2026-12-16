@@ -115,7 +115,7 @@ f<bool> Installer.readPackageManifest(const String& name, const String& dir, Man
 /**
  * Check what a resolved package requires and queue its dependencies
  */
-f<bool> Installer.queueDependencies(const String& name, DependencySource kind, const Manifest& manifest, LockEntry& entry,
+f<bool> Installer.queueDependencies(const String& name, DependencySource kind, Manifest& manifest, LockEntry& entry,
                                     Vector<Requirement>& queue) {
     if !this.checkCompiler(manifest.spice) {
         println(String("error: ") + name + " needs Spice " + manifest.spice + ", but the installed compiler is " +
@@ -124,7 +124,7 @@ f<bool> Installer.queueDependencies(const String& name, DependencySource kind, c
     }
     this.entries.upsert(name, manifest.getEntry());
     for unsigned long i = 0l; i < manifest.dependencies.getSize(); i++ {
-        const Dependency& dep = manifest.dependencies.get(i);
+        Dependency& dep = manifest.dependencies.get(i);
         if dep.dev { continue; }
         // Registry packages can only use the registry; path dependencies are only allowed in the root manifest
         if dep.source == DependencySource::PATH || (dep.source == DependencySource::GITHUB && kind == DependencySource::REGISTRY) {
@@ -171,7 +171,7 @@ p Installer.prefetch(const Vector<Requirement>& queue, unsigned long from) {
     if !this.bulkSupported { return; }
     Vector<String> names;
     for unsigned long i = from; i < queue.getSize() && names.getSize() < MAX_BULK_NAMES; i++ {
-        const Dependency& dep = queue.get(i).dep;
+        Dependency& dep = queue.get(i).dep;
         const bool pending = i == from || !this.resolved.contains(dep.name);
         if dep.source != DependencySource::REGISTRY || !pending || this.prefetched.contains(dep.name) || containsString(this.unknown, dep.name) { continue; }
         if !containsString(names, dep.name) { names.pushBack(dep.name); }
@@ -191,7 +191,7 @@ p Installer.prefetch(const Vector<Requirement>& queue, unsigned long from) {
     if reply.status == 404 || reply.status == 405 || this.bulkFailures >= 2u { this.bulkSupported = false; }
 }
 
-f<bool> Installer.installRegistry(const Dependency& dep, Vector<Requirement>& queue) {
+f<bool> Installer.installRegistry(Dependency& dep, Vector<Requirement>& queue) {
     const String& name = dep.name;
     PackageDetails details;
     if this.prefetched.contains(name) {
@@ -259,7 +259,7 @@ f<bool> Installer.installRegistry(const Dependency& dep, Vector<Requirement>& qu
     return this.finishPackage(entry, DependencySource::REGISTRY, changed, queue);
 }
 
-f<bool> Installer.installGithub(const Dependency& dep, Vector<Requirement>& queue) {
+f<bool> Installer.installGithub(Dependency& dep, Vector<Requirement>& queue) {
     const String& name = dep.name;
     const String ref = dep.ref();
     const LockEntry locked = this.previous.get(name);
@@ -312,7 +312,7 @@ public f<String> absolutePath(const String& path) {
     return text;
 }
 
-f<bool> Installer.installPath(const Dependency& dep, Vector<Requirement>& queue) {
+f<bool> Installer.installPath(Dependency& dep, Vector<Requirement>& queue) {
     const String& name = dep.name;
     const String target = absolutePath(dep.path);
     const String targetManifest = target + "/" + MANIFEST_FILE;
@@ -348,9 +348,9 @@ f<bool> Installer.installPath(const Dependency& dep, Vector<Requirement>& queue)
 /**
  * A package was already resolved: make sure the new requirement is compatible
  */
-f<bool> Installer.checkAgainstResolved(const Requirement& requirement) {
-    const Dependency& dep = requirement.dep;
-    const Dependency& first = this.resolved.get(dep.name);
+f<bool> Installer.checkAgainstResolved(Requirement& requirement) {
+    Dependency& dep = requirement.dep;
+    Dependency& first = this.resolved.get(dep.name);
     const String requester = requirement.requiredBy.isEmpty() ? String("the project") : requirement.requiredBy;
     if first.sourceId() != dep.sourceId() {
         println(String("error: ") + requester + " needs " + dep.name + " from " + dep.sourceId() + ", but it is already " +
@@ -383,8 +383,8 @@ public f<bool> Installer.resolve(const Manifest& root) {
     }
     for unsigned long idx = 0l; idx < queue.getSize(); idx++ {
         // Copy the requirement, since installing appends to the queue
-        const Requirement requirement = queue.get(idx);
-        const Dependency& dep = requirement.dep;
+        Requirement requirement = queue.get(idx);
+        Dependency& dep = requirement.dep;
         if this.resolved.contains(dep.name) {
             if !this.checkAgainstResolved(requirement) { return false; }
             continue;

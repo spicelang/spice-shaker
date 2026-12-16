@@ -2,10 +2,11 @@ name: CI
 
 on:
   push:
+    branches:
+      - main
   pull_request:
     branches:
       - main
-      - feature/**
 
 env:
   # The Spice compiler of the release workflow (SPICE_VERSION in release.yml). Without a version, spice-setup-action installs
