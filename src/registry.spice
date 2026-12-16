@@ -218,6 +218,67 @@ public f<Reply> Registry.search(const String& query, long page, RegistrySearchRe
 }
 
 /**
+ * Upper bound of package names per bulk request, enforced by the registry
+ */
+public const unsigned long MAX_BULK_NAMES = 50l;
+
+/**
+ * Whether two names are the same. The registry compares names case-insensitively.
+ */
+f<bool> sameName(const String& a, const String& b) {
+    if a.getLength() != b.getLength() { return false; }
+    for unsigned long i = 0l; i < a.getLength(); i++ {
+        int x = cast<int>(a[i]);
+        int y = cast<int>(b[i]);
+        if x >= 65 && x <= 90 { x += 32; }
+        if y >= 65 && y <= 90 { y += 32; }
+        if x != y { return false; }
+    }
+    return true;
+}
+
+/**
+ * Decode the answer of the bulk endpoint. The packages are stored under the name that was requested, which may differ
+ * from the registry's spelling in its case. `found` is only changed if the whole answer is valid.
+ */
+f<bool> decodeBulkAnswer(JsonValue* doc, const Vector<String>& names, Map<String, PackageDetails>& found) {
+    if !doc.isObject() || !doc.hasField("packages") || !doc.hasField("missing") { return false; }
+    JsonValue* packages = doc.getField("packages");
+    if !packages.isArray() { return false; }
+    Vector<PackageDetails> decoded;
+    for unsigned long i = 0l; i < packages.getArraySize(); i++ {
+        PackageDetails details;
+        if !decodePackageDetails(packages.getArrayItem(i), details) { return false; }
+        decoded.pushBack(details);
+    }
+    for unsigned long i = 0l; i < decoded.getSize(); i++ {
+        const PackageDetails details = decoded.get(i);
+        for unsigned long j = 0l; j < names.getSize(); j++ {
+            if sameName(names.get(j), details.info.name) { found.upsert(names.get(j), details); }
+        }
+    }
+    return true;
+}
+
+/**
+ * Fetch several packages in one request. `found` receives the packages by requested name; names the registry does not
+ * know are left out. At most MAX_BULK_NAMES names are allowed.
+ */
+public f<Reply> Registry.getPackages(const Vector<String>& names, Map<String, PackageDetails>& found) {
+    String list;
+    for unsigned long i = 0l; i < names.getSize(); i++ {
+        if i > 0l { list += ","; }
+        list += urlEncode(names.get(i));
+    }
+    JsonValue* doc = nil<JsonValue*>;
+    Reply reply = this.getJson(String("/api/v1/bulk?names=") + list, doc);
+    if !reply.ok() { return reply; }
+    if !decodeBulkAnswer(doc, names, found) { reply.error = String("The registry sent an invalid answer"); }
+    deleteJsonValue(doc);
+    return reply;
+}
+
+/**
  * URL of the archive of a package version. The registry counts the download and redirects to the archive on GitHub.
  */
 public f<String> Registry.downloadUrl(const String& name, const String& version) {
@@ -305,5 +366,30 @@ f<bool> testDecodeRegistryAnswers() {
     PackageDetails none;
     assert !decodePackageDetails(arrayDoc, none);
     deleteJsonValue(arrayDoc);
+    // Bulk answers are stored under the requested name; an invalid one changes nothing
+    Vector<String> asked;
+    asked.pushBack(String("Foo"));
+    asked.pushBack(String("gone"));
+    Map<String, PackageDetails> cache;
+    const String bulkPackage = String("{\"package\": {\"name\": \"foo\", \"description\": \"\", \"repository\": \"r\", ") +
+                               "\"homepage\": \"\", \"license\": \"\", \"maintainer\": \"m\", \"tags\": [], " +
+                               "\"latestVersion\": \"1.0.0\", \"downloads\": 0}, \"versions\": []}";
+    Result<JsonValue*> bulkParsed = parseJson(String("{\"packages\": [") + bulkPackage + "], \"missing\": [\"gone\"]}");
+    JsonValue* bulkDoc = bulkParsed.unwrap();
+    assert decodeBulkAnswer(bulkDoc, asked, cache);
+    deleteJsonValue(bulkDoc);
+    assert cache.contains(String("Foo")) && !cache.contains(String("gone"));
+    const PackageDetails cached = cache.get(String("Foo"));
+    assert cached.info.name == "foo";
+    Map<String, PackageDetails> untouched;
+    Result<JsonValue*> halfParsed = parseJson(String("{\"packages\": [") + bulkPackage + ", {}], \"missing\": []}");
+    JsonValue* halfDoc = halfParsed.unwrap();
+    assert !decodeBulkAnswer(halfDoc, asked, untouched);
+    deleteJsonValue(halfDoc);
+    assert untouched.getSize() == 0l;
+    Result<JsonValue*> stringParsed = parseJson(String("\"text\""));
+    JsonValue* stringDoc = stringParsed.unwrap();
+    assert !decodeBulkAnswer(stringDoc, asked, untouched);
+    deleteJsonValue(stringDoc);
     return true;
 }
