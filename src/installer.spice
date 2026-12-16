@@ -43,6 +43,10 @@ public type Installer struct {
     Lockfile previous                  // The lock file as it was before this run
     Map<String, Dependency> resolved   // The requirement that decided how a package is installed
     Registry registry
+    Map<String, PackageDetails> prefetched // Registry answers of bulk requests, by package name
+    bool bulkSupported = true              // Cleared for a registry without the endpoint or after repeated failures
+    unsigned int bulkFailures = 0u
+    Vector<String> unknown                 // Names the registry reported as missing; not asked for again
     String compilerVersion
     bool compilerVersionKnown = false
 }
@@ -157,14 +161,48 @@ f<bool> Installer.finishPackage(LockEntry& entry, DependencySource kind, bool ch
     return false;
 }
 
+/**
+ * Fetch the registry data of all registry packages that are waiting in the queue (from `from` on) in one request,
+ * so that resolving a level of the dependency tree costs one request instead of one per package. Failures are not
+ * reported: installRegistry asks for every package that is still missing on its own. The requirement at `from` is the
+ * one being resolved right now, so it is already marked as resolved.
+ */
+p Installer.prefetch(const Vector<Requirement>& queue, unsigned long from) {
+    if !this.bulkSupported { return; }
+    Vector<String> names;
+    for unsigned long i = from; i < queue.getSize() && names.getSize() < MAX_BULK_NAMES; i++ {
+        const Dependency& dep = queue.get(i).dep;
+        const bool pending = i == from || !this.resolved.contains(dep.name);
+        if dep.source != DependencySource::REGISTRY || !pending || this.prefetched.contains(dep.name) || containsString(this.unknown, dep.name) { continue; }
+        if !containsString(names, dep.name) { names.pushBack(dep.name); }
+    }
+    if names.getSize() < 2l { return; } // A single package is fetched by installRegistry
+    const Reply reply = this.registry.getPackages(names, this.prefetched);
+    if reply.ok() {
+        // installRegistry reports a package that is not in the registry
+        for unsigned long i = 0l; i < names.getSize(); i++ {
+            if !this.prefetched.contains(names.get(i)) { this.unknown.pushBack(names.get(i)); }
+        }
+        return;
+    }
+    // A registry without the endpoint is not asked again; after two other failures (e.g. the network) bulk is given up
+    // as well, and the single requests do the work
+    this.bulkFailures++;
+    if reply.status == 404 || reply.status == 405 || this.bulkFailures >= 2u { this.bulkSupported = false; }
+}
+
 f<bool> Installer.installRegistry(const Dependency& dep, Vector<Requirement>& queue) {
     const String& name = dep.name;
     PackageDetails details;
-    const Reply reply = this.registry.getPackage(name, details);
-    if !reply.ok() {
-        if reply.status == 404 { println(String("error: Package '") + name + "' was not found in the registry"); }
-        else { println(String("error: ") + reply.error); }
-        return false;
+    if this.prefetched.contains(name) {
+        details = this.prefetched.get(name);
+    } else {
+        const Reply reply = this.registry.getPackage(name, details);
+        if !reply.ok() {
+            if reply.status == 404 { println(String("error: Package '") + name + "' was not found in the registry"); }
+            else { println(String("error: ") + reply.error); }
+            return false;
+        }
     }
 
     // Collect the versions and choose one
@@ -353,9 +391,14 @@ public f<bool> Installer.resolve(const Manifest& root) {
         }
         this.resolved.upsert(dep.name, dep);
         bool ok = false;
-        if dep.source == DependencySource::GITHUB { ok = this.installGithub(dep, queue); }
-        else if dep.source == DependencySource::PATH { ok = this.installPath(dep, queue); }
-        else { ok = this.installRegistry(dep, queue); }
+        if dep.source == DependencySource::GITHUB {
+            ok = this.installGithub(dep, queue);
+        } else if dep.source == DependencySource::PATH {
+            ok = this.installPath(dep, queue);
+        } else {
+            if !this.prefetched.contains(dep.name) { this.prefetch(queue, idx); }
+            ok = this.installRegistry(dep, queue);
+        }
         if !ok { return false; }
     }
     return true;
