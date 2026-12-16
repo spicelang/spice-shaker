@@ -30,14 +30,14 @@ public type LockEntry struct {
     public Vector<String> dependencies
 }
 
-public f<bool> LockEntry.isPath() {
+public const f<bool> LockEntry.isPath() {
     return this.source.startsWith("path:");
 }
 
 /**
  * Version as shown to users: the version, or the ref and the short commit of a GitHub package
  */
-public f<String> LockEntry.display() {
+public const f<String> LockEntry.display() {
     if this.isPath() { return this.source.getSubstring(5l); }
     if this.commit.isEmpty() { return this.version; }
     return this.version + " (" + head(this.commit, 7l) + ")";

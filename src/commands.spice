@@ -111,7 +111,7 @@ public f<int> runInit() {
         println(String("error: ") + MANIFEST_FILE + " exists already");
         return EXIT_FAILED;
     }
-    const FilePath cwd = FilePath(getCurrentWorkingDir());
+    FilePath cwd = FilePath(getCurrentWorkingDir());
     Manifest manifest;
     manifest.name = sanitizeName(cwd.getFileName());
     if manifest.name.isEmpty() { manifest.name = String("my-package"); }
@@ -217,7 +217,7 @@ public f<int> runInstall(const InstallRequest& request) {
     if dep.source == DependencySource::REGISTRY && request.version.isEmpty() {
         // Record a compatible range of the version that was picked
         const LockEntry entry = installer.lock.get(dep.name);
-        const Semver picked = parseSemver(entry.version);
+        Semver picked = parseSemver(entry.version);
         dep.version = picked.valid && picked.pre.isEmpty() ? String("^") + picked.toString() : entry.version;
         if !planned.setDependency(dep, errors) { printErrors(errors); return finish(installer, manifest, false); }
     }
@@ -287,7 +287,7 @@ public f<int> runUninstall(const String& name) {
     return exitCode;
 }
 
-p printTree(const Lockfile& lock, const String& name, const String& spec, const String& indent, Vector<String>& path) {
+p printTree(Lockfile& lock, const String& name, const String& spec, const String& indent, Vector<String>& path) {
     const LockEntry entry = lock.get(name);
     String line = indent + name;
     if !lock.contains(name) {
@@ -326,7 +326,7 @@ public f<int> runList() {
     }
     bool devHeaderPrinted = false;
     for unsigned long i = 0l; i < manifest.dependencies.getSize(); i++ {
-        const Dependency& dep = manifest.dependencies.get(i);
+        Dependency& dep = manifest.dependencies.get(i);
         if dep.dev && !devHeaderPrinted {
             println("  dev:");
             devHeaderPrinted = true;
