@@ -187,8 +187,11 @@ directory, so changes show up without reinstalling. The directory must contain a
 **Manifests of dependencies.** The requirements of a downloaded package are read from its `spice.toml`. If it has none, the package has
 no dependencies.
 
-**External programs.** Shaker needs `tar` to unpack archives and uses the platform's tools to remove directories and to create links. It
-does not use a shell; arguments are passed to the programs directly.
+**Archives.** Shaker unpacks archives itself (with the `targz` package), so no `tar` is needed. An archive that has an absolute path or a `..`
+component is rejected before anything is written, and links in it are skipped. The unpacked size is limited to 512 MiB.
+
+**External programs.** Shaker uses the platform's tools to remove directories and to create links. It does not use a shell; arguments
+are passed to the programs directly.
 
 ## Editing by Shaker
 

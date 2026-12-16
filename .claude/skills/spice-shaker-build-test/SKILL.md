@@ -11,7 +11,7 @@ self-install. Reproduce the same sequence before pushing.
 ## Prerequisites
 
 - The Spice compiler on the `PATH` as `spice` (`build.py` calls `spice` directly), with its std (`SPICE_STD_DIR` for
-  a release archive). `src/spice.toml` requires `spice >= 0.30.0`.
+  a release archive). `src/spice.toml` requires `spice >= 0.31.0`.
 - A released Spice Shaker on the `PATH` as `spice-shaker`. Shaker cannot install its own dependencies before it is
   built, so an installed one does it. It ships with the compiler on Linux and macOS; on Windows (or for another
   version), download it from https://github.com/spicelang/spice-shaker/releases. CI installs it with
@@ -19,7 +19,7 @@ self-install. Reproduce the same sequence before pushing.
   look for the CA certificates where an MSYS2 install keeps them (`..\etc\ssl\cert.pem`), so on Windows set
   `SSL_CERT_FILE` to a PEM file with the trusted CA certificates (e.g. Mozilla's from https://curl.se/ca/cacert.pem;
   the action exports the ones Windows trusts), or `sync` fails with "TLS certificate verification failed".
-- `clang` and `lld` (CI installs them), `tar`, Python 3.9+, and network access to `rack.spicelang.com` and GitHub
+- `clang` and `lld` (CI installs them), Python 3.9+, and network access to `rack.spicelang.com` and GitHub
   for the dependencies.
 
 ## Steps
