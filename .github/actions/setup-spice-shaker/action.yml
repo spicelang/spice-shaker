@@ -2,14 +2,12 @@ name: Setup Spice Shaker
 description: >
   Installs a released Spice Shaker for the platform of the runner and puts it first on the PATH. Spice Shaker cannot install
   its own dependencies before it is built, so a released version of it installs them. Run this after spice-setup-action,
-  so that it takes precedence over the Spice Shaker, that ships with the compiler on some platforms. On Windows, it also sets
-  SSL_CERT_FILE to the CA certificates Windows trusts (unless SSL_CERT_FILE or SSL_CERT_DIR is set), which the release
-  does not find by itself.
+  so that it takes precedence over the Spice Shaker, that ships with the compiler on some platforms.
 
 inputs:
   version:
     description: Spice Shaker release to install. It has to be able to install the packages of src/spice.lock
-    default: "0.2.0"
+    default: "0.4.0"
 
 runs:
   using: composite
@@ -58,29 +56,3 @@ runs:
         chmod +x "$dest"/spice-shaker* || true
         echo "$dest" >> "$GITHUB_PATH"
         "$dest/spice-shaker" --version
-
-    # The OpenSSL DLLs in the Windows release come from MSYS2 and look for the CA certificates relative to their own
-    # directory (..\etc\ssl\cert.pem), which the release does not contain. Without them, no server certificate can be
-    # verified, so SSL_CERT_FILE points to the certificates that Windows trusts for server authentication. They are
-    # exported the way Python's ssl module loads them on Windows (from the CA and ROOT stores).
-    - name: Point OpenSSL to CA certificates (Windows)
-      if: runner.os == 'Windows' && env.SSL_CERT_FILE == '' && env.SSL_CERT_DIR == ''
-      shell: bash
-      run: |
-        bundle="$(cygpath -m "$RUNNER_TEMP/windows-ca-certificates.pem")"
-        python - "$bundle" <<'PY'
-        import ssl, sys
-        pems = []
-        for store in ("CA", "ROOT"):
-            for cert, encoding, trust in ssl.enum_certificates(store):
-                if encoding == "x509_asn" and (trust is True or ssl.Purpose.SERVER_AUTH.oid in trust):
-                    pem = ssl.DER_cert_to_PEM_cert(cert)
-                    if pem not in pems:
-                        pems.append(pem)
-        if not pems:
-            sys.exit("Windows trusts no certificates for server authentication")
-        with open(sys.argv[1], "w", encoding="ascii") as file:
-            file.write("".join(pems))
-        print(f"Exported {len(pems)} certificates to {sys.argv[1]}")
-        PY
-        echo "SSL_CERT_FILE=$bundle" >> "$GITHUB_ENV"
