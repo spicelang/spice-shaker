@@ -6,7 +6,7 @@ description: Build and test Spice Shaker — install its dependencies with a rel
 # Build and test Spice Shaker
 
 CI (`.github/workflows/ci.yml`) runs: install dependencies with a released Shaker → unit tests → build → `--help` smoke test →
-self-install. Reproduce the same sequence before pushing.
+sync tests → self-install. Reproduce the same sequence before pushing.
 
 ## Prerequisites
 
@@ -26,6 +26,7 @@ self-install. Reproduce the same sequence before pushing.
 spice test src/tests.spice           # unit tests; need the installed packages (registry.spice imports github)
 python3 build.py                     # runs 'spice-shaker sync' in src, then builds build/spice-shaker in release mode
 ./build/spice-shaker --help          # smoke test
+python3 test/sync_test.py            # end-to-end sync tests against a local stand-in registry
 (cd src && rm -rf spice_packages && ../build/spice-shaker sync)   # self-install: Shaker installs its own deps
 ```
 

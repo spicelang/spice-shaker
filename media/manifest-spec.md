@@ -151,8 +151,14 @@ a registry package in a subdirectory of its repository, the package root is that
 Directories, symbolic links and other non-regular entries are not included. Hex digits are lowercase.
 
 Shaker computes the checksum every time it downloads a package. If the lock file has a checksum for the same source and version
-(registry) or commit (GitHub), the two must match; otherwise the package is removed again and the command fails. Packages that are
-already installed in the locked version are not hashed again.
+(registry) or commit (GitHub), the two must match; otherwise the package is removed again and the command fails.
+
+### Installed packages
+
+`spice.lock` can change without `spice_packages/` changing with it, e.g. by a pull or a branch switch. Shaker therefore records
+what it installed in `spice_packages/.installed/<name>` (source, version or commit, and checksum). A package is up to date only
+if its directory exists and this record matches the lock entry; otherwise it is installed again. Packages that are up to date
+are not hashed again, so changes made to their files by hand are not detected.
 
 ## Resolution
 
