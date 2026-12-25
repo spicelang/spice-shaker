@@ -105,6 +105,9 @@ jobs:
       - name: Smoke test
         run: ./build/"$EXE" --help
 
+      - name: Sync tests
+        run: $PYTHON test/sync_test.py ./build/"$EXE"
+
       # The built Shaker has to reproduce the committed lock file exactly (same versions and checksums)
       - name: Self-install
         working-directory: src

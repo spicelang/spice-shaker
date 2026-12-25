@@ -27,6 +27,65 @@ public f<String> packagePath(const String& name) {
     return String(PACKAGES_DIR) + "/" + name;
 }
 
+// What is installed is recorded next to the packages, since spice.lock can change without them (e.g. by a pull)
+const string RECORDS_DIR = "spice_packages/.installed";
+
+f<String> recordPath(const String& name) {
+    return String(RECORDS_DIR) + "/" + name;
+}
+
+/**
+ * What identifies the content of an installed package: its source, version or commit, and checksum
+ */
+f<String> installRecord(const LockEntry& entry) {
+    const String revision = entry.commit.isEmpty() ? entry.version : entry.commit;
+    return entry.source + "\n" + revision + "\n" + entry.checksum + "\n";
+}
+
+f<String> readRecord(const String& name) {
+    const String path = recordPath(name);
+    if !fileExists(path.getRaw()) { return String(""); }
+    Result<String> content = readBinaryFile(path);
+    if content.isErr() { return String(""); }
+    return content.unwrap();
+}
+
+/**
+ * Whether spice_packages/ holds exactly what the entry describes
+ */
+f<bool> isInstalled(const LockEntry& entry) {
+    const String dir = packagePath(entry.name);
+    return dirExists(dir.getRaw()) && readRecord(entry.name) == installRecord(entry);
+}
+
+p forgetInstalled(const String& name) {
+    const String path = recordPath(name);
+    if fileExists(path.getRaw()) { removeFile(path); }
+}
+
+/**
+ * Record an installed package. If that fails, it is only installed again by the next run.
+ */
+p recordInstalled(const LockEntry& entry) {
+    if mkDirs(RECORDS_DIR, MODE_ALL_RWX) != 0 || !writeTextFile(recordPath(entry.name), installRecord(entry)) {
+        println(String("warning: Could not record the installation of ") + entry.name);
+    }
+}
+
+/**
+ * Remove whatever is installed under a name, without touching the target of a link. `wasLink` is needed to also remove
+ * a link whose target is gone.
+ */
+p removeInstalled(const String& name, bool wasLink) {
+    const String dir = packagePath(name);
+    if dirExists(dir.getRaw()) {
+        removeTree(dir);
+    } else if wasLink {
+        removeTree(dir, true);
+    }
+    forgetInstalled(name);
+}
+
 /**
  * A dependency waiting to be resolved, and who asked for it
  */
@@ -155,7 +214,7 @@ f<bool> Installer.finishPackage(LockEntry& entry, DependencySource kind, bool ch
         return true;
     }
     if changed {
-        removeTree(installDir, kind == DependencySource::PATH);
+        removeInstalled(entry.name, kind == DependencySource::PATH);
         this.lock.drop(entry.name);
     }
     return false;
@@ -242,16 +301,19 @@ f<bool> Installer.installRegistry(Dependency& dep, Vector<Requirement>& queue) {
     const String installDir = packagePath(name);
     const bool sameVersion = locked.source == "registry" && locked.version == version;
     bool changed = false;
-    if sameVersion && !locked.checksum.isEmpty() && dirExists(installDir.getRaw()) {
-        entry.checksum = locked.checksum;
+    entry.checksum = sameVersion ? locked.checksum : String("");
+    if !entry.checksum.isEmpty() && isInstalled(entry) {
         println(String("  = ") + name + "@" + version);
     } else {
         String error;
-        const String expected = sameVersion ? locked.checksum : String("");
+        const String expected = entry.checksum;
+        if readRecord(name).startsWith("path:") { removeInstalled(name, true); }
+        forgetInstalled(name);
         if !fetchPackage(this.registry.downloadUrl(name, version), name, subdir, installDir, expected, entry.checksum, error) {
             println(String("error: ") + error);
             return false;
         }
+        recordInstalled(entry);
         println(String("  + ") + name + "@" + version);
         changed = true;
     }
@@ -282,17 +344,20 @@ f<bool> Installer.installGithub(Dependency& dep, Vector<Requirement>& queue) {
     const String installDir = packagePath(name);
     const bool sameCommit = locked.source == entry.source && locked.commit == entry.commit;
     bool changed = false;
-    if sameCommit && !locked.checksum.isEmpty() && dirExists(installDir.getRaw()) {
-        entry.checksum = locked.checksum;
+    entry.checksum = sameCommit ? locked.checksum : String("");
+    if !entry.checksum.isEmpty() && isInstalled(entry) {
         println(String("  = ") + name + "@" + entry.display());
     } else {
         String error;
-        const String expected = sameCommit ? locked.checksum : String("");
+        const String expected = entry.checksum;
+        if readRecord(name).startsWith("path:") { removeInstalled(name, true); }
+        forgetInstalled(name);
         const String url = githubArchiveUrl(dep.github, entry.commit);
         if !fetchPackage(url, name, String(""), installDir, expected, entry.checksum, error) {
             println(String("error: ") + error);
             return false;
         }
+        recordInstalled(entry);
         println(String("  + ") + name + "@" + entry.display() + " (" + dep.sourceId() + ")");
         changed = true;
     }
@@ -326,10 +391,10 @@ f<bool> Installer.installPath(Dependency& dep, Vector<Requirement>& queue) {
     const LockEntry locked = this.previous.get(name);
     const String installDir = packagePath(name);
     bool changed = false;
-    if locked.source == entry.source && dirExists(installDir.getRaw()) {
+    if isInstalled(entry) {
         println(String("  = ") + name + " -> " + dep.path);
     } else {
-        removeTree(installDir, locked.isPath());
+        removeInstalled(name, locked.isPath() || readRecord(name).startsWith("path:"));
         if mkDirs(PACKAGES_DIR, MODE_ALL_RWX) != 0 {
             println(String("error: Could not create ") + PACKAGES_DIR);
             return false;
@@ -338,6 +403,7 @@ f<bool> Installer.installPath(Dependency& dep, Vector<Requirement>& queue) {
             println(String("error: Could not link ") + installDir + " to " + target);
             return false;
         }
+        recordInstalled(entry);
         println(String("  + ") + name + " -> " + dep.path);
         changed = true;
     }
@@ -423,9 +489,27 @@ public p Installer.prune(const Manifest& manifest) {
         const String& name = names.get(i);
         if containsString(reachable, name) { continue; }
         const LockEntry entry = this.lock.get(name);
-        removeTree(packagePath(name), entry.isPath());
+        removeInstalled(name, entry.isPath());
         this.lock.drop(name);
         println(String("  - ") + name + "@" + entry.display());
         this.changes++;
     }
+}
+
+#[test]
+f<bool> testInstallRecord() {
+    LockEntry entry;
+    entry.name = String("demo");
+    entry.source = String("github:owner/demo");
+    entry.version = String("main");
+    entry.commit = String("abc");
+    entry.checksum = String("sha256-tree:00");
+    const String record = installRecord(entry);
+    assert record == "github:owner/demo\nabc\nsha256-tree:00\n";
+    // Another ref of the same commit is the same content, another commit is not
+    entry.version = String("v1");
+    assert installRecord(entry) == record;
+    entry.commit = String("def");
+    assert installRecord(entry) != record;
+    return true;
 }
