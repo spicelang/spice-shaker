@@ -9,9 +9,7 @@ on:
       - main
 
 env:
-  # The Spice compiler of the release workflow (SPICE_VERSION in release.yml). Without a version, spice-setup-action installs
-  # the newest 0.29.x, which neither spice.toml (>=0.31.0) nor the targz package (>=0.31.0) accepts
-  SPICE_VERSION: '0.31.0'
+  SPICE_VERSION: '0.31.3'
 
 jobs:
   build:
