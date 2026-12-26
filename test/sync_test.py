@@ -10,6 +10,7 @@ Usage: python3 test/sync_test.py [path to spice-shaker]
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -85,10 +86,14 @@ def main() -> int:
         def write_manifest(dependency: str):
             manifest.write_text(f'[package]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\ndemo = {dependency}\n')
 
-        def run(command: str) -> str:
-            result = subprocess.run([str(exe), command], cwd=project, env=env, capture_output=True, text=True, timeout=120)
-            check(result.returncode == 0, f"'{command}' failed:\n{result.stdout}{result.stderr}")
-            return result.stdout
+        def run(*args: str, fails: str = "") -> str:
+            result = subprocess.run([str(exe), *args], cwd=project, env=env, capture_output=True, text=True, timeout=120)
+            output = result.stdout + result.stderr
+            if fails:
+                check(result.returncode != 0 and fails in output, f"{args} did not fail with '{fails}':\n{output}")
+            else:
+                check(result.returncode == 0, f"{args} failed:\n{output}")
+            return output
 
         def expect(content: str, step: str):
             actual = installed.read_text().strip()
@@ -136,6 +141,39 @@ def main() -> int:
         run("sync")
         expect("local", "lock file went from a registry to a path dependency")
         check((local / "src" / "main.spice").is_file(), "the target of the path dependency was removed")
+
+        # sync --locked installs what is locked, and fails without touching anything if the lock file does not fit
+        restore(first)
+        shutil.rmtree(project / "spice_packages")
+        run("sync", "--locked")
+        expect("1.0.0", "locked install")
+        check(snapshot() == first, "a locked sync changed the lock file")
+
+        def expect_outdated(dependencies: str, reason: str):
+            restore(first)
+            manifest.write_text(f'[package]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\n{dependencies}')
+            count = len(downloads)
+            run("sync", "--locked", fails=reason)
+            check(lock.read_text() == first[1], f"{reason}: the lock file was changed")
+            check(len(downloads) == count, f"{reason}: a package was downloaded")
+            expect("1.0.0", reason)
+
+        expect_outdated('demo = "^2.0.0"\n', "demo@2.0.0 is not locked")
+        expect_outdated('demo = { path = "../local" }\n', "demo -> ../local is not locked")
+        expect_outdated('demo = { github = "owner/demo" }\n', "is not locked")
+        expect_outdated("", "demo is not needed anymore")
+
+        restore(first)
+        lock.unlink()
+        run("sync", "--locked", fails="is not locked")
+        check(not lock.exists(), "a locked sync created a lock file")
+
+        # A path package that gained a dependency
+        restore(linked)
+        run("sync")
+        (local / "spice.toml").write_text('[package]\nname = "demo"\nversion = "0.1.0"\n\n[dependencies]\nother = { github = "owner/other" }\n')
+        run("sync", "--locked", fails="other@HEAD (github:owner/other) is not locked")
+        check(lock.read_text() == linked[1], "a locked sync recorded a new dependency")
 
     server.shutdown()
     print("All sync tests passed.")

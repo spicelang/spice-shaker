@@ -238,21 +238,28 @@ public f<int> runInstall(const InstallRequest& request) {
     return finish(installer, planned, true);
 }
 
-f<int> installAll(bool preferLocked) {
+f<int> installAll(bool preferLocked, bool locked = false) {
     Manifest manifest;
     if !loadProject(manifest) { return EXIT_FAILED; }
     Installer installer;
     if !installer.loadLock() { return EXIT_FAILED; }
     installer.preferLocked = preferLocked;
+    installer.lockedOnly = locked;
     const bool ok = installer.resolve(manifest);
+    if locked {
+        // Neither the lock file is written nor anything pruned
+        if !ok || !installer.checkLockUnchanged(manifest) { return EXIT_FAILED; }
+        if installer.changes == 0u { println("Everything is up to date."); }
+        return EXIT_OK;
+    }
     return finish(installer, manifest, ok, true);
 }
 
 /**
- * Install what the manifest asks for, preferring the versions of the lock file
+ * Install what the manifest asks for, preferring the versions of the lock file. With `locked`, the lock file has to fit.
  */
-public f<int> runSync() {
-    return installAll(true);
+public f<int> runSync(bool locked) {
+    return installAll(true, locked);
 }
 
 /**

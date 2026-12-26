@@ -11,6 +11,7 @@ public type CliOptions struct {
     InstallRequest install
     String dependencyName
     String query
+    bool locked
 }
 
 public p CliOptions.ctor() {}
@@ -55,8 +56,9 @@ public p Driver.ctor() {
 
     // Sync subcommand
     CliSubcommand& syncCmd = this.parser.addSubcommand("sync", "Install all dependencies of spice.toml (honors spice.lock)");
+    syncCmd.addFlag("--locked", this.options.locked, "Fail instead of changing spice.lock");
     syncCmd.setCallback(p() {
-        self.exitCode = runSync();
+        self.exitCode = runSync(self.options.locked);
     });
 
     // Update subcommand
