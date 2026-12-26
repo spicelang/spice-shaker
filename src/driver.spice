@@ -11,7 +11,7 @@ public type CliOptions struct {
     InstallRequest install
     String dependencyName
     String query
-    bool locked
+    bool locked = false
 }
 
 public p CliOptions.ctor() {}
