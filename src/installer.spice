@@ -97,6 +97,7 @@ type Requirement struct {
 public type Installer struct {
     public Lockfile lock              // Updated while packages are resolved
     public bool preferLocked = true   // Keep locked versions and commits as long as they satisfy the manifest
+    public bool lockedOnly = false    // Fail instead of resolving anything that the lock file does not list
     public unsigned int changes = 0u
     public Map<String, String> entries // Entry file of every resolved package
     Lockfile previous                  // The lock file as it was before this run
@@ -121,6 +122,15 @@ public f<bool> Installer.loadLock() {
     }
     this.previous = this.lock;
     return true;
+}
+
+/**
+ * Say why the lock file does not fit the manifest in a locked run. Always returns false.
+ */
+f<bool> reportOutdatedLock(const String& reason) {
+    println(String("error: ") + LOCK_FILE + " is out of date: " + reason + ". Run 'spice-shaker sync' without --locked and " +
+            "commit " + LOCK_FILE + ".");
+    return false;
 }
 
 /**
@@ -300,6 +310,9 @@ f<bool> Installer.installRegistry(Dependency& dep, Vector<Requirement>& queue) {
     entry.version = version;
     const String installDir = packagePath(name);
     const bool sameVersion = locked.source == "registry" && locked.version == version;
+    if this.lockedOnly && (!sameVersion || locked.checksum.isEmpty()) {
+        return reportOutdatedLock(name + "@" + version + " is not locked");
+    }
     bool changed = false;
     entry.checksum = sameVersion ? locked.checksum : String("");
     if !entry.checksum.isEmpty() && isInstalled(entry) {
@@ -333,6 +346,8 @@ f<bool> Installer.installGithub(Dependency& dep, Vector<Requirement>& queue) {
     entry.version = ref;
     if this.preferLocked && sameRef {
         entry.commit = locked.commit;
+    } else if this.lockedOnly {
+        return reportOutdatedLock(name + "@" + ref + " (" + dep.sourceId() + ") is not locked");
     } else {
         String error;
         if !resolveGithubCommit(dep.github, ref, entry.commit, error) {
@@ -343,6 +358,7 @@ f<bool> Installer.installGithub(Dependency& dep, Vector<Requirement>& queue) {
 
     const String installDir = packagePath(name);
     const bool sameCommit = locked.source == entry.source && locked.commit == entry.commit;
+    if this.lockedOnly && locked.checksum.isEmpty() { return reportOutdatedLock(name + " has no checksum"); }
     bool changed = false;
     entry.checksum = sameCommit ? locked.checksum : String("");
     if !entry.checksum.isEmpty() && isInstalled(entry) {
@@ -389,6 +405,7 @@ f<bool> Installer.installPath(Dependency& dep, Vector<Requirement>& queue) {
     entry.name = name;
     entry.source = dep.sourceId();
     const LockEntry locked = this.previous.get(name);
+    if this.lockedOnly && locked.source != entry.source { return reportOutdatedLock(name + " -> " + dep.path + " is not locked"); }
     const String installDir = packagePath(name);
     bool changed = false;
     if isInstalled(entry) {
@@ -471,9 +488,9 @@ public f<bool> Installer.resolve(const Manifest& root) {
 }
 
 /**
- * Remove every installed package that is not reachable from the dependencies of the manifest anymore
+ * Names of the locked packages that are not reachable from the dependencies of the manifest
  */
-public p Installer.prune(const Manifest& manifest) {
+f<Vector<String>> Installer.unreachable(const Manifest& manifest) {
     Vector<String> reachable;
     Vector<String> queue;
     for unsigned long i = 0l; i < manifest.dependencies.getSize(); i++ { queue.pushBack(manifest.dependencies.get(i).name); }
@@ -484,10 +501,31 @@ public p Installer.prune(const Manifest& manifest) {
         const LockEntry entry = this.lock.get(current);
         for unsigned long i = 0l; i < entry.dependencies.getSize(); i++ { queue.pushBack(entry.dependencies.get(i)); }
     }
+    Vector<String> unneeded;
     const Vector<String> names = this.lock.getNames();
     for unsigned long i = 0l; i < names.getSize(); i++ {
+        if !containsString(reachable, names.get(i)) { unneeded.pushBack(names.get(i)); }
+    }
+    return unneeded;
+}
+
+/**
+ * Whether resolving the manifest left the lock file as it was. Prints the difference otherwise.
+ */
+public f<bool> Installer.checkLockUnchanged(const Manifest& manifest) {
+    const Vector<String> unneeded = this.unreachable(manifest);
+    if !unneeded.isEmpty() { return reportOutdatedLock(unneeded.get(0l) + " is not needed anymore"); }
+    if this.lock.serialize() != this.previous.serialize() { return reportOutdatedLock(String("the dependencies of a package changed")); }
+    return true;
+}
+
+/**
+ * Remove every installed package that is not reachable from the dependencies of the manifest anymore
+ */
+public p Installer.prune(const Manifest& manifest) {
+    const Vector<String> names = this.unreachable(manifest);
+    for unsigned long i = 0l; i < names.getSize(); i++ {
         const String& name = names.get(i);
-        if containsString(reachable, name) { continue; }
         const LockEntry entry = this.lock.get(name);
         removeInstalled(name, entry.isPath());
         this.lock.drop(name);

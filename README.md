@@ -27,6 +27,7 @@ spice-shaker install test-kit --dev --version "~1.2.0"
 spice-shaker install owner/repo --github --rev v1.0.0   # straight from GitHub (tag, branch or sha)
 spice-shaker install ../my-lib --path      # link a local package
 spice-shaker sync                          # install everything from spice.toml, honoring spice.lock
+spice-shaker sync --locked                 # the same, but fail if spice.lock would change (for CI)
 spice-shaker update                        # newest versions and commits the manifest allows
 spice-shaker uninstall json-parser         # also removes dependencies nobody needs anymore
 spice-shaker list | search <term> | info <package>

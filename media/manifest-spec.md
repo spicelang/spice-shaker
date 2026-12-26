@@ -224,9 +224,15 @@ Shaker rejects a manifest that violates the [validation rules](https://github.co
 | `install ... --dev` | Add the dependency to `[dev-dependencies]` instead (moving it if it is in the other table). |
 | `uninstall <name>` | Remove a direct dependency and every package that is no longer needed. |
 | `sync` | Install everything the manifest requires, preferring the versions and commits of the lock file. |
+| `sync --locked` | Like `sync`, but never write `spice.lock`: fail if `sync` would change it (see below). |
 | `update` | Like `sync`, but resolve every dependency to the newest version or commit its specification allows. |
 | `list` | Show the dependency tree from the manifest and the lock file. |
 | `search <term>`, `info <name>` | Query the registry. |
+
+**Locked sync.** `sync --locked` is meant for CI and other reproducible builds. It fails if `spice.lock` does not fit the manifest:
+a required package is not locked from that source in a version that satisfies the constraint (or for that `rev`), an entry
+lacks its checksum, a locked package is not needed anymore, or the dependencies of a package differ from the locked ones. It
+installs only what the lock file lists, removes no unneeded packages and does not write `spice.lock`.
 
 After `install`, Shaker prints how to import the package: `import "spice_packages/<name>/<entry without .spice>";`.
 
