@@ -9,7 +9,7 @@ on:
       - main
 
 env:
-  SPICE_VERSION: '0.31.3'
+  SPICE_VERSION: '0.32.0'
 
 jobs:
   build:

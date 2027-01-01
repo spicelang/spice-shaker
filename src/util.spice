@@ -2,11 +2,20 @@
 import "std/data/vector";
 import "std/io/dir";
 import "std/io/file";
+import "std/os/cmd";
+import "std/os/filesystem";
 import "std/os/os";
 import "std/os/process";
+import "std/type/type-conversion";
 
 // Package imports
 import "spice_packages/manifest/manifest";
+
+// Number of bytes, that readBinaryFile reads at once
+const int READ_BLOCK_SIZE = 16384;
+
+// The std only reads whole files in text mode, which translates line breaks on Windows
+ext f<unsigned long> fread(byte* /*buffer*/, unsigned long /*size*/, unsigned long /*count*/, byte* /*stream*/);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Small helpers shared by all other modules: the rule for package dirs, string helpers the std does not have and file system
@@ -177,10 +186,13 @@ public f<bool> createDirLink(const String& target, const String& link) {
 public f<Result<String>> readBinaryFile(const String& path) {
     File file = openFile(path.getRaw(), "rb")!;
     String content;
+    char[READ_BLOCK_SIZE] buffer;
     while true {
-        const char c = file.readChar();
-        if file.isEOF() { break; }
-        content += c;
+        unsafe {
+            const unsigned long count = fread(cast<byte*>(&buffer[0]), 1l, cast<unsigned long>(READ_BLOCK_SIZE), file.getRawHandle());
+            if count == 0l { break; }
+            content.append(cast<string>(&buffer[0]), count);
+        }
     }
     if !file.close() { return err<String>("Could not close the file"); }
     return ok(content);
@@ -223,6 +235,20 @@ f<bool> testPackageDirValidation() {
     assert !isValidPackageDir(String("a//b"));
     assert !isValidPackageDir(String("a/../b"));
     assert !isValidPackageDir(String("a b"));
+    return true;
+}
+
+#[test]
+f<bool> testBinaryFileRoundTrip() {
+    // More than one block, with line breaks of both kinds, NUL and 0xFF bytes
+    const String path = String(getTempDir()) + "/spice-shaker-test-binary-" + toString(getPID());
+    String content;
+    for int i = 0; i < 40000; i++ { content.append(cast<char>(i % 256)); }
+    content += "\r\n";
+    assert writeBinaryFile(path, content);
+    Result<String> read = readBinaryFile(path);
+    assert read.isOk() && read.unwrap() == content;
+    assert removeFile(path);
     return true;
 }
 

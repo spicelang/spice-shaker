@@ -345,6 +345,13 @@ f<bool> testDecodeRegistryAnswers() {
     PackageVersion& version = details.versions.get(0l);
     assert version.version == "1.0.0" && !version.prerelease && version.dependencies.get(String("b")) == "^1";
 
+    // Unicode escapes, that JSON encoders use e.g. for '<' and characters outside of ASCII
+    Result<JsonValue*> escapedParsed = parseJson(String("{\"name\": \"\\u003c\\u00e9\\ud83d\\ude00\"}"));
+    JsonValue* escapedDoc = escapedParsed.unwrap();
+    String escaped;
+    assert readString(escapedDoc, "name", escaped) && escaped == "<é😀";
+    deleteJsonValue(escapedDoc);
+
     // A package in a subdirectory of its repository
     Result<JsonValue*> nestedParsed = parseJson(String("{\"total\": 1, \"page\": 1, \"packages\": [{\"name\": \"github\", ") +
                                                 "\"description\": \"\", \"repository\": \"r\", \"path\": \"packages/github\", \"homepage\": \"\", " +
